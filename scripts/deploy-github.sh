@@ -23,10 +23,16 @@ work=$(mktemp -d "$app/releases/.incoming.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 chown "$user:$user" "$work"
 
-curl --fail --silent --show-error --location --retry 2 --max-time 150 \
-  "$release_url/$asset" --output "$work/$asset"
-curl --fail --silent --show-error --location --retry 2 --max-time 30 \
-  "$release_url/$asset.sha256" --output "$work/$asset.sha256"
+if [[ -n ${1:-} ]]; then
+  [[ $1 =~ ^/root/\.ruang-acara-releases/[a-f0-9]{32}$ ]]
+  install -m 0644 "$1/$asset" "$work/$asset"
+  install -m 0644 "$1/$asset.sha256" "$work/$asset.sha256"
+else
+  curl --fail --silent --show-error --location --retry 2 --max-time 150 \
+    "$release_url/$asset" --output "$work/$asset"
+  curl --fail --silent --show-error --location --retry 2 --max-time 30 \
+    "$release_url/$asset.sha256" --output "$work/$asset.sha256"
+fi
 read -r checksum _ < "$work/$asset.sha256"
 [[ $checksum =~ ^[a-f0-9]{64}$ ]]
 printf '%s  %s\n' "$checksum" "$work/$asset" | sha256sum --check --status
