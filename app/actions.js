@@ -3,7 +3,8 @@
 import { z } from "zod";
 import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { createSession, deleteSession, digest, requireSuperAdmin } from "@/lib/auth";
+import { createSession, deleteSession, digest, requireSuperAdmin, requireUser } from "@/lib/auth";
+import { checkInParticipant } from "@/lib/check-in.mjs";
 import { query, withTransaction } from "@/lib/db.mjs";
 import { readEventLogoUpload } from "@/lib/event-logo.mjs";
 import { hashPassword, verifyPassword } from "@/lib/password.mjs";
@@ -182,6 +183,21 @@ export async function deleteParticipant(eventId, id, _, form) {
   revalidatePath(`/events/${eventId}`);
   revalidatePath("/dashboard");
   redirect(`/events/${eventId}/participants`);
+}
+
+export async function markParticipantPresent(eventId, participantId) {
+  const user = await requireUser();
+  if (!isId(eventId) || !isId(participantId)) notFound();
+
+  const result = await checkInParticipant(eventId, user, participantId);
+  if (!result.eligible) return failure("Presensi hanya tersedia untuk event aktif yang dapat Anda akses.");
+  if (!result.name) return failure("Peserta tidak ditemukan pada event ini.");
+
+  revalidatePath(`/events/${eventId}/participants`);
+  revalidatePath(`/events/${eventId}/attendance`);
+  revalidatePath(`/events/${eventId}`);
+  revalidatePath("/dashboard");
+  return null;
 }
 
 export async function setWhatsAppSent(eventId, participantId, recipient, sent) {

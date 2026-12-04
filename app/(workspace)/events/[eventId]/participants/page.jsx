@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { markParticipantPresent } from "@/app/actions";
+import { ActionForm } from "@/components/forms";
 import { AddLink, Badge, EventHeader, FilterBar, GridTable, Pagination, WhatsAppStatus } from "@/components/views";
 import { listParticipants, loadEvent } from "@/lib/events";
 
@@ -21,7 +23,14 @@ export default async function ParticipantsPage({ params, searchParams }) {
         cells: [<span className="table-link">{p.name}<small>{p.email}</small></span>, p.phone, p.referral.trim() || "—",
           <WhatsAppStatus sentAt={p.whatsapp_sent_at} />,
           <Badge tone={p.checked_in_at ? "success" : "warning"}>{p.checked_in_at ? "Hadir" : "Belum hadir"}</Badge>,
-          <div className="table-actions">{editable && <Link href={`${path}/${p.id}/edit`}>Edit<span className="sr-only"> {p.name}</span></Link>}<Link href={`/events/${eventId}/qr/${p.id}`}>Lihat QR<span className="sr-only"> {p.name}</span></Link></div>],
+          <div className="table-actions flex-wrap items-center">
+            {event.status === "active" && !p.checked_in_at && (
+              <ActionForm action={markParticipantPresent.bind(null, eventId, p.id)}
+                variant="success" label={<>Tandai sebagai hadir<span className="sr-only"> {p.name}</span></>} />
+            )}
+            {editable && <Link href={`${path}/${p.id}/edit`}>Edit<span className="sr-only"> {p.name}</span></Link>}
+            <Link href={`/events/${eventId}/qr/${p.id}`}>Lihat QR<span className="sr-only"> {p.name}</span></Link>
+          </div>],
       }))} />
       <Pagination path={path} page={page} />
     </section>
