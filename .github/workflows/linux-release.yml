@@ -1,0 +1,64 @@
+name: Build Ruang Acara for Linux
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ruang-acara-release-main
+  cancel-in-progress: false
+
+jobs:
+  linux-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+        env:
+          RUANG_ACARA_STANDALONE: '1'
+          NEXT_TELEMETRY_DISABLED: '1'
+      - name: Package standalone release
+        run: |
+          output=.next/standalone
+          cp -R public "$output/"
+          cp -R .next/static "$output/.next/"
+          cp -R db scripts "$output/"
+          mkdir -p "$output/lib"
+          cp lib/password.mjs lib/db.mjs "$output/lib/"
+          mkdir -p "$output/node_modules/@next"
+          cp -R node_modules/@next/env "$output/node_modules/@next/"
+          (
+            cd "$output"
+            node --check server.js
+            node --check scripts/setup.mjs
+            node -e 'for (const name of ["pg", "zod", "@next/env"]) require.resolve(name)'
+          )
+          printf '%s\n' "$GITHUB_SHA" > "$output/REVISION"
+          tar -czf ruang-acara-linux.tar.gz -C "$output" .
+          sha256sum ruang-acara-linux.tar.gz > ruang-acara-linux.tar.gz.sha256
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="deploy-${GITHUB_SHA}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" ruang-acara-linux.tar.gz ruang-acara-linux.tar.gz.sha256 \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" ruang-acara-linux.tar.gz ruang-acara-linux.tar.gz.sha256 \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+              --title "Ruang Acara ${GITHUB_SHA:0:12}" --notes "Build Linux x64 dari branch main."
+          fi

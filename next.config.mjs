@@ -1,4 +1,5 @@
 const config = {
+  ...(process.env.RUANG_ACARA_STANDALONE === "1" ? { output: "standalone" } : {}),
   devIndicators: false,
   poweredByHeader: false,
   experimental: { serverActions: { bodySizeLimit: "3mb" } },
