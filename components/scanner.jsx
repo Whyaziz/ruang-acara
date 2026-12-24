@@ -3,13 +3,16 @@
 import { useRef, useState, useEffect } from "react";
 import { Camera, ScanLine } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { CheckInSuccessDialog } from "@/components/check-in-success-dialog";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { StatusNotice } from "@/components/ui/status-notice";
 
 export function Scanner({ eventId }) {
   const router = useRouter();
   const video = useRef(null);
+  const cameraButton = useRef(null);
   const controls = useRef(null);
   const generation = useRef(0);
   const submitting = useRef(false);
@@ -17,6 +20,7 @@ export function Scanner({ eventId }) {
   const [pending, setPending] = useState(false);
   const [token, setToken] = useState("");
   const [feedback, setFeedback] = useState(null);
+  const [success, setSuccess] = useState(null);
 
   useEffect(() => () => {
     generation.current += 1;
@@ -43,7 +47,11 @@ export function Scanner({ eventId }) {
         body: JSON.stringify({ token: code }),
       });
       const result = await response.json();
-      setFeedback(result);
+      if (response.ok && result.kind === "success" && result.participant) {
+        setSuccess(result.participant);
+      } else {
+        setFeedback(result);
+      }
       if (response.ok) {
         setToken("");
         router.refresh();
@@ -88,13 +96,18 @@ export function Scanner({ eventId }) {
   }
 
   return (
-    <section className="panel panel-form scanner">
-      <div className="scanner-heading"><ScanLine size={23} aria-hidden="true" /><h2>Check-in peserta</h2></div>
+    <Card className="scanner mb-5 max-w-3xl gap-0 rounded-lg py-4 shadow-none">
+      <CardHeader className="px-4">
+        <CardTitle className="flex items-center gap-2">
+          <ScanLine className="size-4 text-muted-foreground" aria-hidden="true" /><h2>Check-in peserta</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="px-4">
       <video ref={video} hidden={camera === "off"} muted playsInline aria-label="Pratinjau kamera" />
       <div className="scanner-controls">
         {camera === "off"
-          ? <Button type="button" onClick={startCamera} disabled={pending}><Camera /> Buka kamera</Button>
-          : <Button type="button" variant="outline" onClick={stopCamera}>{camera === "starting" ? "Batalkan pembukaan kamera" : "Tutup kamera"}</Button>}
+          ? <Button ref={cameraButton} type="button" onClick={startCamera} disabled={pending}><Camera /> Buka kamera</Button>
+          : <Button ref={cameraButton} type="button" variant="outline" onClick={stopCamera}>{camera === "starting" ? "Batalkan pembukaan kamera" : "Tutup kamera"}</Button>}
       </div>
       <form className="manual-check" onSubmit={(event) => { event.preventDefault(); void submitToken(token); }}>
         <label className="field"><span>Kode QR manual</span><Input name="token" value={token}
@@ -104,6 +117,12 @@ export function Scanner({ eventId }) {
       {feedback && <StatusNotice className="mt-3" tone={{ success: "success", duplicate: "warning", error: "danger" }[feedback.kind]}>
         {feedback.message}
       </StatusNotice>}
-    </section>
+      {success && (
+        <CheckInSuccessDialog participant={success} onClose={() => setSuccess(null)}
+          restoreFocus={() => cameraButton.current?.focus()}
+          onNextScan={() => { setSuccess(null); void startCamera(); }} />
+      )}
+      </CardContent>
+    </Card>
   );
 }

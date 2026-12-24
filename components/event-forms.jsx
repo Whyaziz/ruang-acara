@@ -1,5 +1,5 @@
 import { ActionForm, Field } from "@/components/forms";
-import { saveAdmin, saveEvent, saveParticipant } from "@/app/actions";
+import { completeEvent, saveAdmin, saveEvent, saveParticipant } from "@/app/actions";
 import { eventTypes, localInput, statuses } from "@/lib/format";
 
 export function EventForm({ event, canArchive = true }) {
@@ -30,6 +30,11 @@ export function EventForm({ event, canArchive = true }) {
       </ActionForm>
     </section>
   );
+}
+
+export function CompleteEventForm({ eventId, returnToDashboard = false }) {
+  return <ActionForm action={completeEvent.bind(null, eventId, returnToDashboard)} variant="warning" size="sm" label="Selesaikan event"
+    confirmMessage="Selesaikan event ini? Check-in baru akan ditutup. Data peserta masih bisa diedit." />;
 }
 
 export function ParticipantForm({ eventId, participant }) {

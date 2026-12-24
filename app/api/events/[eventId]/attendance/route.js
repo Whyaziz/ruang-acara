@@ -2,7 +2,10 @@ import { currentUser } from "@/lib/auth";
 import { checkIn, validQr } from "@/lib/check-in.mjs";
 import { isId } from "@/lib/format";
 
-const reply = (status, kind, message) => Response.json({ kind, message }, { status });
+const reply = (status, kind, message, details) => Response.json(
+  { kind, message, ...details },
+  { status, headers: { "Cache-Control": "private, no-store" } },
+);
 
 export async function POST(request, { params }) {
   const origin = process.env.APP_ORIGIN ? new URL(process.env.APP_ORIGIN).origin : request.nextUrl.origin;
@@ -21,6 +24,6 @@ export async function POST(request, { params }) {
   if (!result.eligible) return reply(403, "error", "Presensi hanya tersedia untuk event aktif yang dapat Anda akses.");
   if (!result.name) return reply(404, "error", "QR peserta tidak ditemukan pada event ini.");
   return result.recorded
-    ? reply(201, "success", `${result.name} tercatat hadir.`)
+    ? reply(201, "success", `${result.name} tercatat hadir.`, { participant: result.participant })
     : reply(200, "duplicate", `${result.name} sudah tercatat hadir.`);
 }

@@ -9,12 +9,13 @@ import { mapsLink, whatsappReminderLink } from "@/lib/whatsapp";
 const labels = {
   pending: "Belum dikirim via API",
   processing: "Diproses atau perlu diperiksa",
-  accepted: "Diterima Meta",
-  rejected: "Ditolak Meta",
+  accepted: "Diterima",
+  rejected: "Ditolak",
   unknown: "Hasil belum diketahui",
 };
+const providerNames = { meta: "Meta", gowa: "GOWA" };
 
-export function ReminderForm({ action, recipients, active, automatic, defaultMaps, event }) {
+export function ReminderForm({ action, recipients, active, automatic, includesInvitation, defaultMaps, event }) {
   const [state, submit, pending] = useActionState(action, null);
   const [maps, setMaps] = useState(defaultMaps);
   const [selected, setSelected] = useState([]);
@@ -34,11 +35,12 @@ export function ReminderForm({ action, recipients, active, automatic, defaultMap
       <span>{selectedCount} nomor dipilih</span>
     </div>}
     <div className="max-h-96 overflow-y-auto rounded-md border">
-      {recipients.length ? <ul className="divide-y">{recipients.map(({ recipient, names, status, valid }) => {
+      {recipients.length ? <ul className="divide-y">{recipients.map(({ recipient, names, status, valid, provider }) => {
         const available = valid && (status === "pending" || status === "rejected");
         const href = active && !pending && available && validMaps
           ? whatsappReminderLink(event, recipient, names, validMaps) : null;
         const name = names.join(", ");
+        const label = [labels[status], status === "accepted" || status === "rejected" ? providerNames[provider] : null].filter(Boolean).join(" ");
         return <li key={recipient} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
           <label className="flex min-w-0 flex-1 items-center gap-3">
             {automatic && <input type="checkbox" name="recipient" value={recipient}
@@ -49,7 +51,7 @@ export function ReminderForm({ action, recipients, active, automatic, defaultMap
               }} />}
             <span>{name} <small>{recipient}</small></span>
           </label>
-          {(!valid || status !== "pending" || automatic) && <span className="text-sm">{valid ? labels[status] : "Nomor tidak valid"}</span>}
+          {(!valid || status !== "pending" || automatic) && <span className="text-sm">{valid ? label : "Nomor tidak valid"}</span>}
           {href && <Button asChild variant="outline" size="sm">
             <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Buka WhatsApp untuk ${name}`}>Buka WhatsApp</a>
           </Button>}
@@ -63,11 +65,11 @@ export function ReminderForm({ action, recipients, active, automatic, defaultMap
       </label>
       {state?.error && <StatusNotice tone="danger">{state.error}</StatusNotice>}
       {state?.counts && <StatusNotice tone={state.counts.rejected || state.counts.unknown ? "warning" : "info"}>
-        {state.counts.accepted} diterima Meta, {state.counts.rejected} ditolak, {state.counts.unknown} belum pasti,
+        {state.counts.accepted} diterima {providerNames[state.provider]}, {state.counts.rejected} ditolak, {state.counts.unknown} belum pasti,
         dan {state.counts.skipped} dilewati.
       </StatusNotice>}
       <div><Button type="submit" disabled={pending || !selectedCount || !validMaps}>
-        {pending ? "Memproses pengiriman…" : "Kirim pengingat WhatsApp"}
+        {pending ? "Memproses pengiriman…" : includesInvitation ? "Kirim pengingat dan undangan" : "Kirim pengingat WhatsApp"}
       </Button></div>
     </>}
   </form>;

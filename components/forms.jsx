@@ -5,18 +5,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusNotice } from "@/components/ui/status-notice";
 
-export function ActionForm({ action, children, label = "Simpan", variant, className }) {
+export function ActionForm({ action, children, label = "Simpan", variant, size, className, confirmMessage }) {
   const [state, submit, pending] = useActionState(action, null);
   return (
     <form action={submit} className={className ?? "action-form"} onSubmit={(event) => {
       event.preventDefault();
       if (pending) return;
+      if (confirmMessage && !window.confirm(confirmMessage)) return;
       const data = new FormData(event.currentTarget);
       startTransition(() => submit(data));
     }}>
       {children}
       {state?.error && <StatusNotice tone="danger">{state.error}</StatusNotice>}
-      <div><Button type="submit" variant={variant} disabled={pending}>{pending ? "Memproses…" : label}</Button></div>
+      <div><Button type="submit" variant={variant} size={size} disabled={pending}>{pending ? "Memproses…" : label}</Button></div>
     </form>
   );
 }

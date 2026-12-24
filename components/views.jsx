@@ -1,13 +1,17 @@
+import Form from "next/form";
 import Link from "next/link";
 import { ArrowLeft, CircleCheck, CircleMinus, Info, Plus, Search, TriangleAlert } from "lucide-react";
 import { PageSizeSelect } from "@/components/page-size-select";
 import { Badge as BadgePrimitive } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { canManageEventTeam } from "@/lib/events";
 import { dateLabel, eventTypes, statuses } from "@/lib/format";
 import { defaultPageSize, visiblePageNumbers } from "@/lib/pagination.mjs";
+import { cn } from "@/lib/utils";
 
 const numberFormat = new Intl.NumberFormat("id-ID");
 
@@ -44,36 +48,67 @@ export function Badge({ status, tone = eventStatusTone[status], children }) {
 }
 
 export function WhatsAppStatus({ sentAt }) {
-  return <Badge tone={sentAt ? "success" : "warning"}>{sentAt ? "Sudah dikirim" : "Belum dikirim"}</Badge>;
+  return sentAt
+    ? <Badge tone="success">Sudah dikirim</Badge>
+    : <span className="text-sm text-muted-foreground">Belum dikirim</span>;
 }
 
 export function EventHeader({ event, user, section, action }) {
   const base = `/events/${event.id}`;
   const items = [
     ["", "Ringkasan"], ["/participants", "Peserta"], ["/qr", "QR Peserta"], ["/attendance", "Presensi"],
+    ["/whatsapp", "WhatsApp"],
   ];
-  if (user.role === "super_admin") items.push(["/team", "Tim Admin"]);
+  if (event.has_infaq) items.push(["/infaq", "Infaq"]);
+  if (canManageEventTeam(event, user)) items.push(["/team", "Tim Admin"]);
   const parent = section ? { href: base, label: "ringkasan event" } : { href: "/events", label: "daftar event" };
   return (
     <>
-      <Heading title={event.name} parent={parent} action={action} />
-      <nav className="tabs" aria-label="Pengelolaan event">
-        {items.map(([path, label]) => <Link key={path} href={base + path} aria-current={section === path ? "page" : undefined}>{label}</Link>)}
+      <header className="mb-4 space-y-2">
+        <Button asChild variant="ghost" size="sm" className="-ml-2 text-muted-foreground">
+          <Link href={parent.href}><ArrowLeft aria-hidden="true" /> Kembali ke {parent.label}</Link>
+        </Button>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <h1 className="min-w-0 flex-1 basis-72 text-xl font-semibold tracking-tight break-words sm:text-2xl">{event.name}</h1>
+          {action}
+        </div>
+      </header>
+      <nav className="mb-5 overflow-x-auto border-b px-0.5" aria-label="Pengelolaan event">
+        <div className="flex w-max min-w-full items-center gap-1">
+          {items.map(([path, label]) => (
+            <Button key={path} asChild variant="ghost" className={cn(
+              "h-10 rounded-none border-b-2 border-transparent px-2.5 text-muted-foreground hover:bg-muted/50 sm:px-3",
+              section === path && "border-primary font-semibold text-primary hover:text-primary",
+            )}>
+              <Link href={base + path} aria-current={section === path ? "page" : undefined}>{label}</Link>
+            </Button>
+          ))}
+        </div>
       </nav>
     </>
   );
 }
 
-export function FilterBar({ path, q, status, pageSize = defaultPageSize, options, placeholder = "Cari nama" }) {
+function FilterBar({ path, q, status, pageSize = defaultPageSize, options, placeholder = "Cari nama", statusLabel = "Status" }) {
   const sizeQuery = pageSize === defaultPageSize ? {} : { pageSize };
   return (
-    <form key={JSON.stringify([q, status])} action={path} method="get" className="filters">
+    <Form key={JSON.stringify([q, status])} action={path} prefetch={false} className="flex flex-wrap items-center gap-2">
       {pageSize !== defaultPageSize && <input name="pageSize" type="hidden" value={pageSize} />}
-      <label className="search"><Search size={17} aria-hidden="true" /><Input aria-label={placeholder} name="q" defaultValue={q} placeholder={placeholder} maxLength={100} /></label>
-      {options && <select className="control" name="status" aria-label="Status" defaultValue={status}><option value="">Semua status</option>{Object.entries(options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>}
+      <div className="relative w-full sm:w-72">
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Input className="pl-9" type="search" aria-label={placeholder} name="q" defaultValue={q} placeholder={placeholder} maxLength={100} />
+      </div>
+      {options && (
+        <NativeSelect className="max-w-full" name="status" aria-label={statusLabel} defaultValue={status}>
+          <option value="">Semua status</option>
+          {Object.entries(options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </NativeSelect>
+      )}
       <Button variant="outline" type="submit">Terapkan</Button>
-      {(q || status) && <Link className="text-link" href={{ pathname: path, query: sizeQuery }}>Reset</Link>}
-    </form>
+      {(q || status) && <Button variant="ghost" asChild>
+        <Link href={{ pathname: path, query: sizeQuery }}>Reset</Link>
+      </Button>}
+    </Form>
   );
 }
 
@@ -88,7 +123,7 @@ function PageLink({ href, children, label, disabled, current, numeric }) {
   </Button>;
 }
 
-export function Pagination({ path, page }) {
+function Pagination({ path, page }) {
   const { q, status, pageSize, currentPage, totalPages, total, rows } = page;
   const filters = { ...(q && { q }), ...(status && { status }) };
   const href = (target) => ({
@@ -100,8 +135,8 @@ export function Pagination({ path, page }) {
     ? `${numberFormat.format(firstRow)}–${numberFormat.format(firstRow + rows.length - 1)}`
     : "0";
   return (
-    <div className="pagination">
-      <div className="pagination-info">
+    <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 border-t px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <PageSizeSelect path={path} pageSize={pageSize} filters={filters} />
         <p className="text-sm text-muted-foreground">Menampilkan {range} dari {numberFormat.format(total)}</p>
       </div>
@@ -119,14 +154,41 @@ export function Pagination({ path, page }) {
   );
 }
 
-export function GridTable({ columns, rows, empty }) {
-  return <Table>
-    <TableHeader className="bg-muted">
-      <TableRow>{columns.map((title) => <TableHead key={title} scope="col" className="px-4">{title}</TableHead>)}</TableRow>
+export function ListPanel({ title, action, path, page, options, placeholder, statusLabel, children }) {
+  return (
+    <Card className="min-w-0 gap-0 overflow-hidden rounded-lg py-0 shadow-none">
+      <CardHeader className="gap-3 border-b px-4 py-4 [.border-b]:pb-4">
+        {(title || action) && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {title && <CardTitle><h2>{title}</h2></CardTitle>}
+            {action}
+          </div>
+        )}
+        <FilterBar path={path} pageSize={page.pageSize} q={page.q} status={page.status}
+          options={options} placeholder={placeholder} statusLabel={statusLabel} />
+      </CardHeader>
+      {children}
+      <Pagination path={path} page={page} />
+    </Card>
+  );
+}
+
+export function GridTable({ columns, rows, empty, className, alignActions = false, mobileHiddenColumns = [] }) {
+  return <Table className={className}>
+    <TableHeader className="bg-muted/45">
+      <TableRow className="hover:bg-transparent">{columns.map((title, index) => (
+        <TableHead key={title} scope="col" className={cn("px-4 text-muted-foreground",
+          mobileHiddenColumns.includes(index) && "hidden lg:table-cell",
+          alignActions && index === columns.length - 1 && "text-right")}>{title}</TableHead>
+      ))}</TableRow>
     </TableHeader>
     <TableBody>
       {rows.length ? rows.map(({ key, cells }) => (
-        <TableRow key={key}>{cells.map((cell, index) => <TableCell key={index} className="px-4 py-3">{cell}</TableCell>)}</TableRow>
+        <TableRow key={key}>{cells.map((cell, index) => (
+          <TableCell key={index} className={cn("px-4 py-2.5",
+            mobileHiddenColumns.includes(index) && "hidden lg:table-cell",
+            alignActions && index === columns.length - 1 && "text-right")}>{cell}</TableCell>
+        ))}</TableRow>
       )) : <TableRow><TableCell colSpan={columns.length} className="h-24 px-4 text-center text-muted-foreground">{empty}</TableCell></TableRow>}
     </TableBody>
   </Table>;
@@ -140,14 +202,14 @@ export function EventTable({ rows }) {
   }))} />;
 }
 
-export function Metric({ label, value, icon: Icon }) {
-  return <Card className="gap-2 py-4 sm:py-5">
+export function Metric({ label, value, icon: Icon, tone, suffix = "" }) {
+  return <Card className={tone ? "status-surface gap-2 py-4 sm:py-5" : "gap-2 py-4 sm:py-5"} data-tone={tone}>
     <CardHeader className="flex flex-row items-center justify-between gap-3 px-4 sm:px-5">
       <CardDescription>{label}</CardDescription>
       {Icon && <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
     </CardHeader>
     <CardContent className="px-4 text-3xl font-semibold tracking-tight tabular-nums sm:px-5">
-      {numberFormat.format(value)}
+      {value == null ? "—" : `${numberFormat.format(value)}${suffix}`}
     </CardContent>
   </Card>;
 }

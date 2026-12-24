@@ -4,13 +4,14 @@ import { z } from "zod";
 import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createSession, deleteSession, digest, requireSuperAdmin, requireUser } from "@/lib/auth";
-import { checkInParticipant } from "@/lib/check-in.mjs";
+import { cancelCheckIn, checkInParticipant } from "@/lib/check-in.mjs";
 import { query, withTransaction } from "@/lib/db.mjs";
 import { readEventLogoUpload } from "@/lib/event-logo.mjs";
 import { hashPassword, verifyPassword } from "@/lib/password.mjs";
-import { loadEvent } from "@/lib/events";
+import { canManageEventTeam, completeActiveEvent, findAccessibleEvent, loadEvent, loadEventTeam } from "@/lib/events";
 import { isId, localInput } from "@/lib/format";
 import { isWhatsAppNumber } from "@/lib/whatsapp";
+import { confirmRegistration } from "@/lib/whatsapp-registration.mjs";
 
 const failure = (error) => ({ error });
 const value = (form, key) => form.get(key) ?? "";
@@ -55,7 +56,7 @@ const eventSchema = z.object({
 });
 
 export async function saveEvent(id, _, form) {
-  const { user } = id ? await loadEvent(id) : { user: await requireSuperAdmin() };
+  const { user } = id ? await loadEvent(id) : { user: await requireUser() };
   const parsed = eventSchema.safeParse(Object.fromEntries(
     Object.keys(eventSchema.shape).map((key) => [key, value(form, key)]),
   ));
@@ -78,10 +79,13 @@ export async function saveEvent(id, _, form) {
        where e.id=$8 and ($9::boolean or (e.status <> 'archived' and exists (
         select 1 from event_admins m where m.event_id=e.id and m.admin_id=$10
        ))) returning e.id`, [...fields, id, user.role === "super_admin", user.id]) : await client.query(
-      "insert into events (name,description,location,starts_at,ends_at,type,status) values ($1,$2,$3,$4,$5,$6,$7) returning id",
-      fields);
+      `insert into events (name,description,location,starts_at,ends_at,type,status,created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`, [...fields, user.id]);
     const saved = rows[0]?.id;
     if (!saved) return null;
+    if (!id && user.role === "admin") {
+      await client.query("insert into event_admins (event_id,admin_id) values ($1,$2)", [saved, user.id]);
+    }
     if (logo.image) {
       await client.query(`insert into event_logos (event_id,image) values ($1,$2)
         on conflict (event_id) do update set image = excluded.image`, [saved, logo.image]);
@@ -95,6 +99,17 @@ export async function saveEvent(id, _, form) {
   revalidatePath("/events");
   revalidatePath(`/events/${savedId}`);
   redirect(`/events/${savedId}`);
+}
+
+export async function completeEvent(eventId, returnToDashboard) {
+  const { user } = await loadEvent(eventId);
+  if (!await completeActiveEvent(eventId, user)) {
+    return failure("Event sudah berubah atau akses Anda tidak tersedia. Muat ulang untuk melihat status terbaru.");
+  }
+
+  refreshAttendance(eventId);
+  revalidatePath("/events");
+  if (returnToDashboard) redirect(`/dashboard?eventId=${eventId}`);
 }
 
 export async function deleteEvent(id, _, form) {
@@ -122,7 +137,7 @@ const participantSchema = z.object({
 });
 
 export async function saveParticipant(eventId, participantId, _, form) {
-  const { user } = await loadEvent(eventId);
+  const { event, user } = await loadEvent(eventId);
   if (participantId && !isId(participantId)) notFound();
   const parsed = participantSchema.safeParse(Object.fromEntries(
     Object.keys(participantSchema.shape).map((key) => [key, value(form, key)]),
@@ -130,6 +145,7 @@ export async function saveParticipant(eventId, participantId, _, form) {
   if (!parsed.success) return failure("Periksa nama, nomor WhatsApp, dan pemberi referal. Email dan alamat boleh dikosongkan.");
   const { name, email, phone, address, referral } = parsed.data;
   const values = [eventId, name, email, phone, address, referral];
+  let savedId;
   try {
     const outcome = await withTransaction(async (client) => {
       const event = await client.query(`select e.id from events e
@@ -149,13 +165,14 @@ export async function saveParticipant(eventId, participantId, _, form) {
       const result = participantId
         ? await client.query(`update participants p set name=$2,email=$3,phone=$4,address=$5,referral=$6,
           phone_slot=case when participant_phone_key(p.phone)=participant_phone_key($4) then p.phone_slot else 1 end
-          where p.event_id=$1 and p.id=$7`, [...values, participantId])
+          where p.event_id=$1 and p.id=$7 returning p.id`, [...values, participantId])
         : await client.query(`insert into participants (event_id,name,email,phone,address,referral)
-          values ($1,$2,$3,$4,$5,$6)`, values);
-      return result.rowCount ? "saved" : "missing";
+          values ($1,$2,$3,$4,$5,$6) returning id`, values);
+      return result.rows[0]?.id ?? "missing";
     });
     if (outcome === "duplicate") return failure("Nomor WhatsApp tersebut sudah terdaftar di event ini.");
     if (outcome === "missing") return failure("Peserta tidak ditemukan atau event diarsipkan.");
+    savedId = outcome;
   } catch (error) {
     if (error.code === "23505" && error.constraint === "participants_event_phone_key") {
       return failure("Nomor WhatsApp tersebut sudah terdaftar di event ini.");
@@ -164,7 +181,39 @@ export async function saveParticipant(eventId, participantId, _, form) {
   }
   revalidatePath(`/events/${eventId}`);
   revalidatePath("/dashboard");
-  redirect(`/events/${eventId}/participants`);
+  const confirmation = !participantId && event.status === "active" && event.whatsapp_confirm_registration
+    ? await confirmRegistration(event, savedId, user).catch(() => "unknown") : null;
+  redirect(`/events/${eventId}/participants${confirmation ? `?confirmation=${confirmation}` : ""}`);
+}
+
+export async function setPublicRegistration(eventId, _, form) {
+  const { event, user } = await loadEvent(eventId);
+  const enabled = form.get("enabled") === "yes";
+  const result = await query(`update events e set public_registration_enabled=$2,
+    public_website_enabled=public_website_enabled or $2
+    where e.id=$1 and (not $2 or (e.type='free' and e.status='active' and e.starts_at > now()))
+      and ($3::boolean or (e.status <> 'archived' and exists (
+        select 1 from event_admins a where a.event_id=e.id and a.admin_id=$4
+      )))`, [eventId, enabled, user.role === "super_admin", user.id]);
+  if (!result.rowCount) return failure("Pendaftaran publik hanya bisa dibuka untuk event gratis yang aktif dan belum dimulai.");
+  revalidatePath(`/${event.public_slug}`, "layout");
+  revalidatePath(`/daftar/${eventId}`);
+  revalidatePath(`/events/${eventId}`);
+}
+
+export async function setPublicWebsite(eventId, _, form) {
+  const { event, user } = await loadEvent(eventId);
+  const enabled = form.get("enabled") === "yes";
+  const result = await query(`update events e set public_website_enabled=$2,
+    public_registration_enabled=public_registration_enabled and $2
+    where e.id=$1 and (not $2 or e.status in ('active', 'completed'))
+      and ($3::boolean or (e.status <> 'archived' and exists (
+        select 1 from event_admins a where a.event_id=e.id and a.admin_id=$4
+      )))`, [eventId, enabled, user.role === "super_admin", user.id]);
+  if (!result.rowCount) return failure("Situs publik tersedia untuk event aktif atau selesai.");
+  revalidatePath(`/${event.public_slug}`, "layout");
+  revalidatePath(`/daftar/${eventId}`);
+  revalidatePath(`/events/${eventId}`);
 }
 
 export async function deleteParticipant(eventId, id, _, form) {
@@ -185,6 +234,13 @@ export async function deleteParticipant(eventId, id, _, form) {
   redirect(`/events/${eventId}/participants`);
 }
 
+function refreshAttendance(eventId) {
+  revalidatePath(`/events/${eventId}/participants`);
+  revalidatePath(`/events/${eventId}/attendance`);
+  revalidatePath(`/events/${eventId}`);
+  revalidatePath("/dashboard");
+}
+
 export async function markParticipantPresent(eventId, participantId) {
   const user = await requireUser();
   if (!isId(eventId) || !isId(participantId)) notFound();
@@ -193,10 +249,20 @@ export async function markParticipantPresent(eventId, participantId) {
   if (!result.eligible) return failure("Presensi hanya tersedia untuk event aktif yang dapat Anda akses.");
   if (!result.name) return failure("Peserta tidak ditemukan pada event ini.");
 
-  revalidatePath(`/events/${eventId}/participants`);
-  revalidatePath(`/events/${eventId}/attendance`);
-  revalidatePath(`/events/${eventId}`);
-  revalidatePath("/dashboard");
+  refreshAttendance(eventId);
+  return null;
+}
+
+export async function cancelParticipantAttendance(eventId, participantId, checkedInAt) {
+  const user = await requireUser();
+  if (!isId(eventId) || !isId(participantId)) notFound();
+  if (typeof checkedInAt !== "string" || !checkedInAt || checkedInAt.length > 50) {
+    return failure("Waktu presensi tidak valid. Muat ulang halaman.");
+  }
+
+  const canceled = await cancelCheckIn(eventId, user, participantId, checkedInAt);
+  refreshAttendance(eventId);
+  if (!canceled) return failure("Presensi sudah berubah atau akses event tidak tersedia.");
   return null;
 }
 
@@ -272,15 +338,21 @@ export async function deleteAdmin(id, _, form) {
 }
 
 export async function assignAdmin(eventId, adminId, assign) {
-  await requireSuperAdmin();
-  await loadEvent(eventId);
-  if (!isId(adminId)) notFound();
-  if (assign) {
-    await query(`with eligible as (
-      select id from accounts where id=$2 and role='admin' and active and deleted_at is null for update
-    ) insert into event_admins select $1,id from eligible on conflict do nothing`, [eventId, adminId]);
-  } else {
-    await query("delete from event_admins where event_id=$1 and admin_id=$2", [eventId, adminId]);
-  }
+  if (!isId(adminId) || typeof assign !== "boolean") notFound();
+  const { user } = await loadEventTeam(eventId);
+  if (adminId === user.id) notFound();
+  await withTransaction(async (client) => {
+    // Serialize team changes and recheck access after any preceding grant or revocation.
+    await client.query("select id from events where id=$1 for no key update", [eventId]);
+    const event = await findAccessibleEvent(eventId, user, client.query.bind(client));
+    if (!event || !canManageEventTeam(event, user)) notFound();
+    if (assign) {
+      await client.query(`with eligible as (
+        select id from accounts where id=$2 and role='admin' and active and deleted_at is null for update
+      ) insert into event_admins (event_id,admin_id) select $1,id from eligible on conflict do nothing`, [eventId, adminId]);
+    } else {
+      await client.query("delete from event_admins where event_id=$1 and admin_id=$2", [eventId, adminId]);
+    }
+  });
   revalidatePath(`/events/${eventId}/team`);
 }
