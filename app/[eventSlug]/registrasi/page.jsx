@@ -1,6 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusNotice } from "@/components/ui/status-notice";
 import { EventFacts } from "../event-facts";
+import { Info } from "lucide-react";
 import { loadEventWebsite } from "../event-website";
 import { registerParticipant } from "./actions";
 import { RegistrationForm } from "./registration-form";
@@ -10,7 +11,14 @@ export const metadata = { title: "Registrasi event" };
 export default async function EventRegistrationPage({ params }) {
   const event = await loadEventWebsite((await params).eventSlug);
   const root = `/${event.public_slug}`;
+  const audience = event.public_slug === "ngopi-sukses-vol-2" && (
+    <p className="flex items-center gap-3 rounded-xl border border-[#d19b28] bg-[#ffdf80] px-4 py-3 text-base font-bold leading-snug text-[#29170f]">
+      <Info aria-hidden="true" className="size-5 shrink-0" />
+      Acara ini khusus untuk ikhwan (laki-laki).
+    </p>
+  );
   return <div className={event.infaq ? "" : "mx-auto max-w-5xl"}>
+    {audience && <div className="mb-4 lg:hidden">{audience}</div>}
     <div className={event.infaq ? "grid items-start gap-7 lg:grid-cols-[0.92fr_1.08fr] lg:gap-10" : "grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] md:gap-7"}>
       {event.infaq ? <article className="overflow-hidden rounded-2xl bg-[#29170f] text-orange-50 shadow-md">
         <a href={`${root}/media/poster`} target="_blank" rel="noopener">
@@ -35,6 +43,7 @@ export default async function EventRegistrationPage({ params }) {
         <CardHeader className="gap-2 border-b border-slate-200 p-5 sm:p-7">
           {event.infaq && <p className="text-xs font-semibold uppercase tracking-widest text-amber-800">Registrasi peserta</p>}
           <CardTitle><h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{event.infaq ? event.name : "Registrasi event"}</h1></CardTitle>
+          {audience && <div className="mt-2">{audience}</div>}
           {event.infaq ? <div className="mt-3"><EventFacts event={event} /></div> : event.registration_open && <CardDescription>Isi data peserta untuk mendaftar.</CardDescription>}
         </CardHeader>
         <CardContent className="p-5 sm:p-7">{event.registration_open
