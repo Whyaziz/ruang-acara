@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Ellipsis, Pencil, QrCode } from "lucide-react";
+import { Download, Ellipsis, Pencil, QrCode } from "lucide-react";
 import { markParticipantPresent } from "@/app/actions";
 import { CancelAttendanceForm } from "@/components/cancel-attendance-form";
 import { ActionForm } from "@/components/forms";
@@ -25,6 +25,10 @@ export default async function ParticipantsPage({ params, searchParams }) {
   const [page, counts] = await Promise.all([listParticipants(eventId, filters), eventCounts(eventId)]);
   const path = `/events/${eventId}/participants`;
   const editable = event.status !== "archived";
+  const exportFilters = new URLSearchParams();
+  if (page.q) exportFilters.set("q", page.q);
+  if (page.status) exportFilters.set("status", page.status);
+  const exportUrl = `/api/events/${eventId}/participants/export${exportFilters.size ? `?${exportFilters}` : ""}`;
   const confirmation = typeof filters.confirmation === "string" && Object.hasOwn(confirmationMessages, filters.confirmation)
     ? filters.confirmation : null;
   return <>
@@ -40,7 +44,10 @@ export default async function ParticipantsPage({ params, searchParams }) {
     </StatusNotice>}
     <ListPanel title="Peserta" path={path} page={page} options={attendanceOptions}
       placeholder="Cari nama, email, atau referal" statusLabel="Status kehadiran"
-      action={editable && <AddLink href={`${path}/new`}>Tambah peserta</AddLink>}>
+      action={<div className="flex flex-wrap items-center gap-2">
+        <Button asChild variant="outline"><a href={exportUrl} download><Download aria-hidden="true" /> Export PDF</a></Button>
+        {editable && <AddLink href={`${path}/new`}>Tambah peserta</AddLink>}
+      </div>}>
       <GridTable className="table-fixed lg:min-w-[48rem] lg:table-auto" mobileHiddenColumns={[1, 2, 3, 4]} alignActions
         columns={["Nama", "No. WhatsApp", "Referal", "Status WhatsApp", "Kehadiran", "Aksi"]}
         empty="Belum ada peserta yang cocok." rows={page.rows.map((p) => ({

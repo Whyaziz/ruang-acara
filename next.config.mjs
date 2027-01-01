@@ -2,6 +2,10 @@ const config = {
   ...(process.env.RUANG_ACARA_STANDALONE === "1" ? { output: "standalone" } : {}),
   devIndicators: false,
   poweredByHeader: false,
+  serverExternalPackages: ["pdfkit"],
+  outputFileTracingIncludes: {
+    "/api/events/*/participants/export": ["./public/fonts/geist-regular.ttf"],
+  },
   experimental: { serverActions: { bodySizeLimit: "3mb" } },
   async headers() {
     return [{
